@@ -1,0 +1,23 @@
+# --- dev/editor ---
+.vscode/
+.idea/
+.vscode
+.vscode/
+.vscode*
+
+# --- caches/build ---
+.expo/
+node_modules/
+android/
+ios/
+dist/
+build/
+.tmp/
+temp/
+
+# --- logs ---
+*.log
+
+# --- OS ---
+.DS_Store
+Thumbs.db
