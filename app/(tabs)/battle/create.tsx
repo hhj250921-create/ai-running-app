@@ -6,16 +6,15 @@ import QRCode from "react-native-qrcode-svg";
 
 import { getAuth } from "../../../storage/authStorage";
 import { getBadgeMeta, getProgress } from "../../../storage/progressStorage";
-import { getRuns } from "../../../storage/runStorage";
-
-type Mode = "distance" | "time";
 
 type InvitePayload = {
   v: number;
   type: "battle_invite";
   battleId: string;
-  mode: Mode;
-  target?: { distanceKm: number | null; timeSec: number | null };
+
+  // ✅ 단일 룰: 거리 우선 / 같으면 시간
+  rule: "distance_first_then_time";
+
   host?: {
     userId?: string | null;
     nickname?: string | null;
@@ -24,6 +23,7 @@ type InvitePayload = {
     timeSec: number;
     pace: string;
   };
+
   createdAt?: string;
 };
 
@@ -31,36 +31,49 @@ function makeBattleId() {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`.toUpperCase();
 }
 
+function pad2(n: number) {
+  return String(n).padStart(2, "0");
+}
 function fmtTime(sec: number) {
   const mm = Math.floor(sec / 60);
-  const ss = String(sec % 60).padStart(2, "0");
-  return `${mm}:${ss}`;
+  const ss = sec % 60;
+  return `${mm}:${pad2(ss)}`;
+}
+
+// (초 / km) -> mm:ss
+function calcPace(distanceKm: number, timeSec: number) {
+  if (!distanceKm || distanceKm <= 0 || !timeSec || timeSec <= 0) return "0.00";
+  const paceSec = Math.round(timeSec / distanceKm);
+  const mm = Math.floor(paceSec / 60);
+  const ss = paceSec % 60;
+  return `${mm}:${pad2(ss)}`;
 }
 
 export default function BattleCreateScreen() {
   const router = useRouter();
 
-  const [mode, setMode] = useState<Mode>("distance");
-  const [distanceGoal, setDistanceGoal] = useState("3");
-  const [timeGoalMin, setTimeGoalMin] = useState("10");
+  // ✅ 호스트 기록만 입력
+  const [hostDistanceKmInput, setHostDistanceKmInput] = useState("3");
+  const [hostTimeMinInput, setHostTimeMinInput] = useState("20");
+  const [hostTimeSecInput, setHostTimeSecInput] = useState("00");
 
   const [payload, setPayload] = useState<InvitePayload | null>(null);
   const [qrValue, setQrValue] = useState<string>("");
 
-  const target = useMemo(() => {
-    if (mode === "distance") {
-      const km = Number(distanceGoal);
-      return { distanceKm: Number.isFinite(km) && km > 0 ? km : null, timeSec: null };
-    }
-    const min = Number(timeGoalMin);
-    const sec = Number.isFinite(min) && min > 0 ? Math.floor(min * 60) : null;
-    return { distanceKm: null, timeSec: sec };
-  }, [mode, distanceGoal, timeGoalMin]);
+  const hostRecord = useMemo(() => {
+    const d = Number(hostDistanceKmInput);
+    const hm = Number(hostTimeMinInput);
+    const hs = Number(hostTimeSecInput);
 
-  const targetText = useMemo(() => {
-    if (mode === "distance") return target.distanceKm ? `${target.distanceKm.toFixed(2)}km` : "-";
-    return target.timeSec ? `${fmtTime(target.timeSec)}` : "-";
-  }, [mode, target]);
+    const distanceKm = Number.isFinite(d) && d > 0 ? d : 3;
+    const timeSecRaw =
+      (Number.isFinite(hm) && hm >= 0 ? hm : 20) * 60 + (Number.isFinite(hs) && hs >= 0 ? hs : 0);
+
+    const timeSec = Math.max(1, timeSecRaw); // 0초 방지
+    const pace = calcPace(distanceKm, timeSec);
+
+    return { distanceKm, timeSec, pace };
+  }, [hostDistanceKmInput, hostTimeMinInput, hostTimeSecInput]);
 
   const hostBadgeTitle = useMemo(() => {
     const bid = payload?.host?.badgeId;
@@ -71,28 +84,19 @@ export default function BattleCreateScreen() {
 
   const createInvite = useCallback(async () => {
     try {
-      const runs = await getRuns();
-      const latest = runs?.[0];
-      if (!latest) {
-        Alert.alert("기록 없음", "대결 QR을 만들려면 러닝 기록을 1번 저장해야 해.");
+      // ✅ 최소 입력 검증 (너무 말도 안 되게 만들지만 않게)
+      if (!hostRecord.distanceKm || hostRecord.distanceKm <= 0) {
+        Alert.alert("입력 오류", "거리를 올바르게 입력해줘.");
         return;
       }
-
-      if (mode === "distance") {
-        if (!target.distanceKm) {
-          Alert.alert("입력 오류", "거리 목표(km)를 올바르게 입력해줘.");
-          return;
-        }
-      } else {
-        if (!target.timeSec) {
-          Alert.alert("입력 오류", "시간 목표(분)를 올바르게 입력해줘.");
-          return;
-        }
+      if (!hostRecord.timeSec || hostRecord.timeSec <= 0) {
+        Alert.alert("입력 오류", "시간을 올바르게 입력해줘.");
+        return;
       }
 
       const auth = await getAuth();
       const hostUserId = (auth as any)?.user?.id ?? (auth as any)?.id ?? (auth as any)?.userId ?? null;
-      const hostNickname = (auth as any)?.nickname ?? (auth as any)?.user?.nickname ?? null;
+      const hostNickname = (auth as any)?.nickname ?? (auth as any)?.user?.nickname ?? "호스트";
 
       const prog = await getProgress();
       const hostBadgeId = prog?.equippedBadgeId ? String(prog.equippedBadgeId) : null;
@@ -100,32 +104,30 @@ export default function BattleCreateScreen() {
       const battleId = makeBattleId();
 
       const p: InvitePayload = {
-        v: 2,
+        v: 4,
         type: "battle_invite",
         battleId,
-        mode,
-        target,
+        rule: "distance_first_then_time",
         host: {
           userId: hostUserId,
           nickname: hostNickname,
           badgeId: hostBadgeId,
-          distanceKm: Number(latest.distance ?? 0),
-          timeSec: Number(latest.time ?? 0),
-          pace: String(latest.pace ?? "0.00"),
+          distanceKm: hostRecord.distanceKm,
+          timeSec: hostRecord.timeSec,
+          pace: hostRecord.pace,
         },
         createdAt: new Date().toISOString(),
       };
 
-      const s = JSON.stringify(p);
       setPayload(p);
-      setQrValue(s);
+      setQrValue(JSON.stringify(p));
 
       Alert.alert("QR 생성 완료", "상대에게 이 QR을 보여줘서 스캔하게 하면 돼!");
     } catch (e: any) {
       console.log("createInvite error:", e);
       Alert.alert("오류", e?.message ? `QR 생성 실패: ${e.message}` : "QR 생성 중 문제가 발생했어.");
     }
-  }, [mode, target, distanceGoal, timeGoalMin]);
+  }, [hostRecord]);
 
   const goScan = () => router.replace("/(tabs)/battle/scan");
   const goBattleTab = () => router.replace("/(tabs)/battle");
@@ -133,62 +135,56 @@ export default function BattleCreateScreen() {
   return (
     <View style={styles.container}>
       <Text style={styles.title}>대결 만들기</Text>
-      <Text style={styles.desc}>내 최신 러닝 기록을 “호스트 기록”으로 넣어서 대결 QR을 만들어.</Text>
-
-      <View style={styles.modeRow}>
-        <TouchableOpacity
-          style={[styles.modeBtn, mode === "distance" && styles.modeBtnOn]}
-          onPress={() => setMode("distance")}
-        >
-          <Text style={[styles.modeText, mode === "distance" && styles.modeTextOn]}>🏁 같은 거리</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.modeBtn, mode === "time" && styles.modeBtnOn]}
-          onPress={() => setMode("time")}
-        >
-          <Text style={[styles.modeText, mode === "time" && styles.modeTextOn]}>⏱ 같은 시간</Text>
-        </TouchableOpacity>
-      </View>
+      <Text style={styles.desc}>호스트 기록만 입력해서 QR을 만들 수 있어. (룰: 거리 우선 / 같으면 시간)</Text>
 
       <View style={styles.card}>
-        <Text style={styles.label}>목표</Text>
+        <Text style={styles.label}>호스트 기록(직접 입력)</Text>
 
-        {mode === "distance" ? (
-          <View style={styles.inputRow}>
-            <TextInput
-              value={distanceGoal}
-              onChangeText={setDistanceGoal}
-              keyboardType="decimal-pad"
-              placeholder="예: 3"
-              placeholderTextColor="#666"
-              style={styles.input}
-            />
-            <Text style={styles.unit}>km</Text>
-          </View>
-        ) : (
-          <View style={styles.inputRow}>
-            <TextInput
-              value={timeGoalMin}
-              onChangeText={setTimeGoalMin}
-              keyboardType="number-pad"
-              placeholder="예: 10"
-              placeholderTextColor="#666"
-              style={styles.input}
-            />
-            <Text style={styles.unit}>분</Text>
-          </View>
-        )}
+        <View style={styles.inputRow}>
+          <TextInput
+            value={hostDistanceKmInput}
+            onChangeText={setHostDistanceKmInput}
+            keyboardType="decimal-pad"
+            placeholder="예: 3"
+            placeholderTextColor="#666"
+            style={styles.input}
+          />
+          <Text style={styles.unit}>km</Text>
+        </View>
+
+        <View style={[styles.inputRow, { marginTop: 10 }]}>
+          <TextInput
+            value={hostTimeMinInput}
+            onChangeText={setHostTimeMinInput}
+            keyboardType="number-pad"
+            placeholder="예: 20"
+            placeholderTextColor="#666"
+            style={styles.inputHalf}
+          />
+          <Text style={styles.unit}>분</Text>
+
+          <TextInput
+            value={hostTimeSecInput}
+            onChangeText={setHostTimeSecInput}
+            keyboardType="number-pad"
+            placeholder="00"
+            placeholderTextColor="#666"
+            style={styles.inputHalf}
+          />
+          <Text style={styles.unit}>초</Text>
+        </View>
 
         <Text style={styles.hint}>
-          선택된 목표: <Text style={styles.green}>{targetText}</Text>
+          입력된 기록:{" "}
+          <Text style={styles.green}>
+            {hostRecord.distanceKm.toFixed(2)}km / {fmtTime(hostRecord.timeSec)} · pace {hostRecord.pace}
+          </Text>
         </Text>
       </View>
 
       <View style={styles.qrWrap}>
         {qrValue ? (
           <>
-            {/* ✅ 스캔 잘 되게: 흰 바탕 + 큰 QR + 여백 */}
             <View style={styles.qrPanel}>
               <QRCode value={qrValue} size={290} backgroundColor="#fff" color="#000" quietZone={14} />
             </View>
@@ -238,20 +234,6 @@ const styles = StyleSheet.create({
   title: { color: "#fff", fontSize: 26, fontWeight: "900" },
   desc: { color: "#777", fontWeight: "800", marginTop: 8, marginBottom: 14, lineHeight: 18 },
 
-  modeRow: { flexDirection: "row", gap: 10, marginBottom: 12 },
-  modeBtn: {
-    flex: 1,
-    backgroundColor: "#111",
-    paddingVertical: 12,
-    borderRadius: 14,
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.08)",
-  },
-  modeBtnOn: { borderColor: "rgba(0,255,136,0.35)", backgroundColor: "rgba(0,255,136,0.10)" },
-  modeText: { color: "#aaa", fontWeight: "900" },
-  modeTextOn: { color: "#00ff88" },
-
   card: {
     backgroundColor: "#0f0f0f",
     borderRadius: 16,
@@ -261,6 +243,7 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   label: { color: "#888", fontWeight: "900", marginBottom: 10 },
+
   inputRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   input: {
     flex: 1,
@@ -273,7 +256,19 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255,255,255,0.06)",
     fontWeight: "900",
   },
+  inputHalf: {
+    flex: 1,
+    backgroundColor: "#111",
+    color: "#fff",
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.06)",
+    fontWeight: "900",
+  },
   unit: { color: "#aaa", fontWeight: "900" },
+
   hint: { marginTop: 10, color: "#777", fontWeight: "800" },
   green: { color: "#00ff88", fontWeight: "900" },
 
@@ -288,13 +283,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     padding: 14,
   },
-
-  qrPanel: {
-    backgroundColor: "#fff",
-    padding: 12,
-    borderRadius: 14,
-  },
-
+  qrPanel: { backgroundColor: "#fff", padding: 12, borderRadius: 14 },
   qrHint: { color: "#777", fontWeight: "800", marginTop: 12, textAlign: "center" },
   qrSub: { color: "#777", fontWeight: "800", marginTop: 8, textAlign: "center", lineHeight: 18 },
 

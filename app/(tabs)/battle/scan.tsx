@@ -1,16 +1,17 @@
 // app/(tabs)/battle/scan.tsx
+import { Ionicons } from "@expo/vector-icons";
 import { CameraView, useCameraPermissions } from "expo-camera";
-import { useRouter } from "expo-router";
+import { router } from "expo-router";
 import React, { useCallback, useMemo, useRef, useState } from "react";
 import { Alert, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 
+// ✅ create.tsx에서 만든 invite 스키마(v4) + 구버전(v3)도 호환
 type InvitePayload = {
   v: number;
   type: "battle_invite";
   battleId: string;
-  mode: "distance" | "time";
-  target?: { distanceKm: number | null; timeSec: number | null };
-  host?: {
+  rule?: "distance_first_then_time";
+  host: {
     userId?: string | null;
     nickname?: string | null;
     badgeId?: string | null;
@@ -21,162 +22,267 @@ type InvitePayload = {
   createdAt?: string;
 };
 
+function safeParseInvite(raw: string): InvitePayload | null {
+  try {
+    const obj = JSON.parse(raw);
+    if (!obj || typeof obj !== "object") return null;
+    if (obj.type !== "battle_invite") return null;
+    if (!obj.battleId) return null;
+    if (!obj.host) return null;
+    if (typeof obj.host.distanceKm !== "number") return null;
+    if (typeof obj.host.timeSec !== "number") return null;
+    return obj as InvitePayload;
+  } catch {
+    return null;
+  }
+}
+
 export default function BattleScanScreen() {
-  const router = useRouter();
   const [permission, requestPermission] = useCameraPermissions();
 
   const [scanned, setScanned] = useState(false);
-  const [debugText, setDebugText] = useState("");
+  const lastValueRef = useRef<string>("");
 
-  const scanningRef = useRef(false);
-  const hasPerm = useMemo(() => permission?.granted === true, [permission]);
+  const canUseCamera = useMemo(() => permission?.granted === true, [permission?.granted]);
 
-  const handleScan = useCallback(
-    (raw: string) => {
-      if (scanningRef.current) return;
-      scanningRef.current = true;
+  const goBack = () => router.back();
 
-      // ✅ "아예 반응 없음" 방지: 일단 찍혔는지 화면에 표시
-      setDebugText(raw?.slice(0, 120) ?? "");
+  const goAccept = useCallback((invite: InvitePayload) => {
+    // ✅ accept.tsx가 payload JSON을 params로 받는 구조 유지
+    router.replace({
+      pathname: "/(tabs)/battle/accept",
+      params: {
+        role: "join",
+        payload: JSON.stringify(invite),
+      },
+    });
+  }, []);
 
-      try {
-        const parsed = JSON.parse(raw) as InvitePayload;
+  const onBarcodeScanned = useCallback(
+    (event: { data?: string }) => {
+      const data = String(event?.data ?? "");
+      if (!data) return;
 
-        if (!parsed || parsed.type !== "battle_invite" || !parsed.battleId) {
-          Alert.alert("실패", "이 QR은 대결 초대 QR이 아니야.");
-          return;
-        }
+      // ✅ 중복/연속 스캔 방지
+      if (scanned) return;
+      if (lastValueRef.current === data) return;
 
-        setScanned(true);
+      setScanned(true);
+      lastValueRef.current = data;
 
-        router.replace({
-          pathname: "/(tabs)/battle/accept",
-          params: { payload: JSON.stringify(parsed) },
-        });
-      } catch (e) {
-        Alert.alert("실패", "QR 데이터가 올바르지 않아. (QR을 더 크게 띄워봐!)");
-      } finally {
-        // ✅ 실패했을 때 다시 스캔 가능하게
-        setTimeout(() => {
-          scanningRef.current = false;
-        }, 900);
+      const invite = safeParseInvite(data);
+      if (!invite) {
+        Alert.alert("지원하지 않는 QR", "이 앱에서 만든 대결 QR이 아닌 것 같아.", [
+          {
+            text: "다시 스캔",
+            onPress: () => {
+              lastValueRef.current = "";
+              setScanned(false);
+            },
+          },
+        ]);
+        return;
       }
+
+      // ✅ 성공: accept로
+      goAccept(invite);
     },
-    [router]
+    [scanned, goAccept]
   );
 
+  // 권한 로딩 중
   if (!permission) {
     return (
-      <View style={styles.center}>
-        <Text style={{ color: "#fff" }}>카메라 준비 중...</Text>
+      <View style={styles.container}>
+        <Text style={styles.title}>대결 스캔</Text>
+        <Text style={styles.sub}>카메라 권한 확인 중…</Text>
       </View>
     );
   }
 
-  if (!hasPerm) {
+  // 권한 없음
+  if (!canUseCamera) {
     return (
-      <View style={styles.center}>
-        <Text style={styles.title}>카메라 권한 필요</Text>
-        <Text style={styles.desc}>QR 스캔을 위해 카메라 권한을 허용해줘.</Text>
+      <View style={styles.container}>
+        <View style={styles.headerRow}>
+          <TouchableOpacity onPress={goBack} style={styles.backBtn} activeOpacity={0.85}>
+            <Ionicons name="chevron-back" size={18} color="#fff" />
+          </TouchableOpacity>
+          <Text style={styles.title}>대결 스캔</Text>
+          <View style={{ width: 36 }} />
+        </View>
 
-        <TouchableOpacity style={styles.btnGreen} onPress={requestPermission}>
-          <Text style={styles.btnGreenText}>권한 허용</Text>
-        </TouchableOpacity>
+        <View style={styles.panel}>
+          <Ionicons name="camera" size={24} color="#00ff88" />
+          <Text style={styles.panelTitle}>카메라 권한이 필요해</Text>
+          <Text style={styles.panelSub}>대결 QR을 스캔하려면 카메라 접근을 허용해야 해.</Text>
 
-        <TouchableOpacity style={styles.btn} onPress={() => router.back()}>
-          <Text style={styles.btnText}>뒤로</Text>
-        </TouchableOpacity>
+          <TouchableOpacity style={styles.bigGreenBtn} onPress={requestPermission} activeOpacity={0.9}>
+            <Text style={styles.bigGreenBtnText}>권한 허용하기</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity style={styles.bigGhostBtn} onPress={goBack} activeOpacity={0.9}>
+            <Text style={styles.bigGhostBtnText}>뒤로</Text>
+          </TouchableOpacity>
+        </View>
       </View>
     );
   }
 
+  // 권한 OK
   return (
     <View style={styles.container}>
-      <Text style={styles.topTitle}>QR 스캔</Text>
-      <Text style={styles.topDesc}>상대가 만든 대결 QR을 카메라에 맞춰줘. (QR은 밝게/크게!)</Text>
+      <View style={styles.headerRow}>
+        <TouchableOpacity onPress={goBack} style={styles.backBtn} activeOpacity={0.85}>
+          <Ionicons name="chevron-back" size={18} color="#fff" />
+        </TouchableOpacity>
+
+        <Text style={styles.title}>대결 스캔</Text>
+
+        <TouchableOpacity
+          onPress={() => router.replace("/(tabs)/battle")}
+          style={styles.iconBtn}
+          activeOpacity={0.85}
+        >
+          <Ionicons name="grid" size={18} color="#fff" />
+        </TouchableOpacity>
+      </View>
+
+      <Text style={styles.sub}>상대의 QR을 사각형 안에 맞춰 스캔해줘.</Text>
 
       <View style={styles.cameraWrap}>
         <CameraView
           style={StyleSheet.absoluteFill}
           facing="back"
           barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
-          onBarcodeScanned={(ev) => {
-            if (scanned) return;
-            if (!ev?.data) return;
-            handleScan(String(ev.data));
-          }}
+          onBarcodeScanned={onBarcodeScanned}
         />
-        <View style={styles.frame} />
+
+        {/* 오버레이 */}
+        <View style={styles.overlay}>
+          <View style={styles.frame} />
+          <Text style={styles.overlayHint}>{scanned ? "처리 중…" : "QR을 프레임 안에 맞추세요"}</Text>
+        </View>
       </View>
 
-      {!!debugText && <Text style={styles.debug}>스캔 콜백 옴: {debugText}</Text>}
+      {/* 하단 버튼 */}
+      <View style={styles.bottomRow}>
+        <TouchableOpacity
+          style={[styles.btn, !scanned && { opacity: 0.6 }]}
+          onPress={() => {
+            lastValueRef.current = "";
+            setScanned(false);
+          }}
+          disabled={!scanned}
+          activeOpacity={0.9}
+        >
+          <Ionicons name="refresh" size={16} color="#fff" />
+          <Text style={styles.btnText}>다시 스캔</Text>
+        </TouchableOpacity>
 
-      <TouchableOpacity style={styles.btn} onPress={() => router.back()}>
-        <Text style={styles.btnText}>취소</Text>
-      </TouchableOpacity>
-
-      <TouchableOpacity
-        style={[styles.btn, { marginTop: 10 }]}
-        onPress={() => {
-          setScanned(false);
-          scanningRef.current = false;
-          setDebugText("");
-          Alert.alert("재시도", "다시 스캔해봐!");
-        }}
-      >
-        <Text style={styles.btnText}>다시 스캔</Text>
-      </TouchableOpacity>
-
-      {/* ✅ 최후의 체크: 콜백 자체가 안 오면 QR 품질/밝기 문제일 확률이 매우 큼 */}
-      <TouchableOpacity
-        style={[styles.btnGhost, { marginTop: 10 }]}
-        onPress={() =>
-          Alert.alert(
-            "팁",
-            "폰에 QR 띄울 때:\n1) 화면 밝기 최대로\n2) QR 크게(지금 290)\n3) 반사 없게 각도 조절\n4) 너무 가까이 말고 15~30cm 거리\n\n※ 그래도 debug가 안 뜨면 카메라가 QR을 인식 못하는 상태야."
-          )
-        }
-      >
-        <Text style={styles.btnGhostText}>스캔 안 될 때 팁</Text>
-      </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.btn, styles.btnAccent]}
+          onPress={() => router.push("/battle/create")}
+          activeOpacity={0.9}
+        >
+          <Ionicons name="add-circle" size={16} color="#000" />
+          <Text style={[styles.btnText, { color: "#000" }]}>대결 만들기</Text>
+        </TouchableOpacity>
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#000", padding: 18, paddingTop: 24 },
-  topTitle: { color: "#fff", fontSize: 22, fontWeight: "900" },
-  topDesc: { color: "#777", fontWeight: "800", marginTop: 8, marginBottom: 12 },
+  container: { flex: 1, backgroundColor: "#000", padding: 18, paddingTop: 22 },
+
+  headerRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
+  backBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 999,
+    backgroundColor: "#111",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.10)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  iconBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 999,
+    backgroundColor: "#111",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.10)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  title: { color: "#fff", fontSize: 24, fontWeight: "900" },
+  sub: { color: "#777", marginTop: 10, fontWeight: "800" },
 
   cameraWrap: {
+    marginTop: 14,
     flex: 1,
     borderRadius: 18,
     overflow: "hidden",
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.10)",
-    position: "relative",
+    borderColor: "rgba(255,255,255,0.08)",
+    backgroundColor: "#0b0b0b",
   },
+
+  overlay: { ...StyleSheet.absoluteFillObject, alignItems: "center", justifyContent: "center", paddingBottom: 18 },
   frame: {
-    position: "absolute",
-    left: "12%",
-    top: "25%",
-    width: "76%",
-    height: "50%",
+    width: 240,
+    height: 240,
+    borderRadius: 22,
     borderWidth: 2,
-    borderColor: "#00ff88",
-    borderRadius: 16,
-    backgroundColor: "rgba(0,0,0,0.08)",
+    borderColor: "rgba(0,255,136,0.65)",
+    backgroundColor: "rgba(0,0,0,0.10)",
   },
+  overlayHint: { color: "#cfcfcf", fontWeight: "900", marginTop: 14 },
 
-  debug: {
-    marginTop: 10,
-    color: "#00ff88",
-    fontWeight: "800",
-    fontSize: 12,
-  },
-
+  bottomRow: { flexDirection: "row", gap: 10, marginTop: 14 },
   btn: {
-    marginTop: 14,
+    flex: 1,
+    backgroundColor: "#111",
+    paddingVertical: 14,
+    borderRadius: 14,
+    alignItems: "center",
+    flexDirection: "row",
+    justifyContent: "center",
+    gap: 8,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.08)",
+  },
+  btnAccent: { backgroundColor: "#00ff88", borderColor: "rgba(0,255,136,0.25)" },
+  btnText: { color: "#fff", fontWeight: "900" },
+
+  panel: {
+    marginTop: 16,
+    backgroundColor: "#0f0f0f",
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.06)",
+    alignItems: "center",
+    gap: 10,
+  },
+  panelTitle: { color: "#fff", fontWeight: "900", fontSize: 16, marginTop: 6 },
+  panelSub: { color: "#888", fontWeight: "800", textAlign: "center", lineHeight: 18 },
+
+  bigGreenBtn: {
+    marginTop: 8,
+    width: "100%",
+    backgroundColor: "#00ff88",
+    paddingVertical: 14,
+    borderRadius: 14,
+    alignItems: "center",
+  },
+  bigGreenBtnText: { color: "#000", fontWeight: "900" },
+
+  bigGhostBtn: {
+    width: "100%",
     backgroundColor: "#111",
     paddingVertical: 14,
     borderRadius: 14,
@@ -184,21 +290,5 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.08)",
   },
-  btnText: { color: "#fff", fontWeight: "900" },
-
-  btnGhost: {
-    backgroundColor: "transparent",
-    paddingVertical: 12,
-    borderRadius: 14,
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: "rgba(0,255,136,0.25)",
-  },
-  btnGhostText: { color: "#00ff88", fontWeight: "900" },
-
-  center: { flex: 1, backgroundColor: "#000", justifyContent: "center", alignItems: "center", padding: 20 },
-  title: { color: "#fff", fontSize: 22, fontWeight: "900", marginBottom: 8 },
-  desc: { color: "#777", fontWeight: "800", textAlign: "center", marginBottom: 14 },
-  btnGreen: { backgroundColor: "#00ff88", paddingVertical: 14, paddingHorizontal: 26, borderRadius: 14 },
-  btnGreenText: { color: "#000", fontWeight: "900" },
+  bigGhostBtnText: { color: "#fff", fontWeight: "900" },
 });

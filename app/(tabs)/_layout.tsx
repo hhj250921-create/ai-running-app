@@ -34,7 +34,9 @@ export default function TabLayout() {
         name="index"
         options={{
           title: "홈",
-          tabBarIcon: ({ color, size }) => <Ionicons name="home" color={color} size={size} />,
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="home" color={color} size={size} />
+          ),
         }}
       />
 
@@ -42,7 +44,9 @@ export default function TabLayout() {
         name="running"
         options={{
           title: "러닝",
-          tabBarIcon: ({ color, size }) => <Ionicons name="walk" color={color} size={size} />,
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="walk" color={color} size={size} />
+          ),
         }}
       />
 
@@ -50,16 +54,20 @@ export default function TabLayout() {
         name="missions"
         options={{
           title: "미션",
-          tabBarIcon: ({ color, size }) => <Ionicons name="checkbox" color={color} size={size} />,
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="checkbox" color={color} size={size} />
+          ),
         }}
       />
 
-      {/* ✅ battle/index 를 탭으로 직접 등록 */}
+      {/* ✅ 대결: battle/index 가 아니라 battle 로 등록해야 탭이 안정적으로 뜸 */}
       <Tabs.Screen
-        name="battle/index"
+        name="battle"
         options={{
           title: "대결",
-          tabBarIcon: ({ color, size }) => <Ionicons name="flash" color={color} size={size} />,
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="flash" color={color} size={size} />
+          ),
         }}
       />
 
@@ -67,18 +75,20 @@ export default function TabLayout() {
         name="profile"
         options={{
           title: "프로필",
-          tabBarIcon: ({ color, size }) => <Ionicons name="person" color={color} size={size} />,
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="person" color={color} size={size} />
+          ),
         }}
       />
 
-      {/* ✅ 상점은 탭에서 숨김: "shop"만 숨기면 shop/index.tsx가 같이 숨겨짐 */}
+      {/* ✅ 상점은 탭에서 숨김 (shop/index 포함) */}
       <Tabs.Screen name="shop" options={{ href: null }} />
 
       {/* 숨길 것들 */}
       <Tabs.Screen name="ranking" options={{ href: null }} />
       <Tabs.Screen name="history" options={{ href: null }} />
 
-      <Tabs.Screen name="battle" options={{ href: null }} />
+      {/* ✅ battle 폴더는 탭으로 쓰니까 "battle" 자체는 숨기면 안 됨 */}
       <Tabs.Screen name="battle/create" options={{ href: null }} />
       <Tabs.Screen name="battle/scan" options={{ href: null }} />
       <Tabs.Screen name="battle/accept" options={{ href: null }} />

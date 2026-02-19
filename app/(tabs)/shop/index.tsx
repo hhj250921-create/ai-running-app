@@ -7,6 +7,7 @@ import { Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "rea
 
 import { addXP, getProgress, spendCoins } from "../../../storage/progressStorage";
 import { activateXpBoost } from "../../../utils/xpBoost";
+import { buyCoins, SKUS } from "../../../utils/purchases"; // ✅ 추가
 
 type ShopItem = {
   id: string;
@@ -94,6 +95,33 @@ export default function ShopScreen() {
     ];
   }, []);
 
+  const buyCoinsPack = useCallback(
+    async (sku: string, label: string) => {
+      if (loadingId) return;
+
+      try {
+        setLoadingId(sku);
+
+        const ok = await buyCoins(sku);
+        if (!ok) {
+          Alert.alert(
+            "결제 실패",
+            "에뮬레이터에서는 결제가 안 돼.\n실기기 + Play 내부 테스트 설치로 다시 해줘."
+          );
+          return;
+        }
+
+        await load();
+        Alert.alert("충전 완료", `${label} 충전 완료!`);
+      } catch (e: any) {
+        Alert.alert("결제 실패", e?.message ?? "결제 중 오류가 발생했어.");
+      } finally {
+        setLoadingId(null);
+      }
+    },
+    [loadingId, load]
+  );
+
   return (
     <ScrollView style={{ flex: 1, backgroundColor: "#000" }} contentContainerStyle={{ padding: 16, paddingBottom: 28 }}>
       {/* 헤더 */}
@@ -113,6 +141,52 @@ export default function ShopScreen() {
         </View>
       </View>
 
+      {/* ✅ 실제 결제(인앱결제) 코인 충전 */}
+      <View style={styles.card}>
+        <View style={{ flexDirection: "row", gap: 10, alignItems: "center" }}>
+          <View style={styles.iconWrap}>
+            <Ionicons name="card" size={18} color="#00ff88" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.cardTitle}>코인 500 충전 (결제)</Text>
+            <Text style={styles.cardDesc}>실제 결제로 코인 500개를 충전해!</Text>
+          </View>
+        </View>
+
+        <TouchableOpacity
+          style={[styles.buyBtn, loadingId === SKUS.COIN_500 && { opacity: 0.6 }]}
+          onPress={() => buyCoinsPack(SKUS.COIN_500, "코인 500")}
+          disabled={loadingId === SKUS.COIN_500}
+          activeOpacity={0.9}
+        >
+          <Ionicons name="card" size={16} color="#000" />
+          <Text style={styles.buyText}>{loadingId === SKUS.COIN_500 ? "처리중..." : "코인 500 충전"}</Text>
+        </TouchableOpacity>
+      </View>
+
+      <View style={styles.card}>
+        <View style={{ flexDirection: "row", gap: 10, alignItems: "center" }}>
+          <View style={styles.iconWrap}>
+            <Ionicons name="card" size={18} color="#00ff88" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.cardTitle}>코인 1200 충전 (결제)</Text>
+            <Text style={styles.cardDesc}>실제 결제로 코인 1200개를 충전해!</Text>
+          </View>
+        </View>
+
+        <TouchableOpacity
+          style={[styles.buyBtn, loadingId === SKUS.COIN_1200 && { opacity: 0.6 }]}
+          onPress={() => buyCoinsPack(SKUS.COIN_1200, "코인 1200")}
+          disabled={loadingId === SKUS.COIN_1200}
+          activeOpacity={0.9}
+        >
+          <Ionicons name="card" size={16} color="#000" />
+          <Text style={styles.buyText}>{loadingId === SKUS.COIN_1200 ? "처리중..." : "코인 1200 충전"}</Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* ✅ 코인으로 부스터 구매(기존) */}
       {items.map((it) => {
         const busy = loadingId === it.id;
         return (
@@ -144,6 +218,7 @@ export default function ShopScreen() {
         <Text style={styles.noteTitle}>코인은 어디서 얻어?</Text>
         <Text style={styles.noteText}>• 광고 시청 완료 시 코인 지급</Text>
         <Text style={styles.noteText}>• (추가 예정) 주간 미션/연속 스트릭 보너스</Text>
+        <Text style={styles.noteText}>• 코인 충전은 실기기 + Play 내부 테스트 설치에서만 동작</Text>
       </View>
     </ScrollView>
   );
